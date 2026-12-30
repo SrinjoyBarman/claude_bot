@@ -17,6 +17,21 @@ for m in small.en base.en; do
   [ -s "$f" ] || curl -L --fail --progress-bar -o "$f" "$base/ggml-$m.bin"
 done
 
+echo "==> Voice model (so it listens to your voice only)"
+VOICE_MODEL="$MODELS/wespeaker_en_voxceleb_CAM++.onnx"
+VOICE_SHA="00eddc01af58afef93d870df1138e41711619b4b7c1c505b48106ee003daa833"
+if [ ! -s "$VOICE_MODEL" ]; then
+  # ("recongition" is how the release is spelt)
+  curl -L --fail --progress-bar -o "$VOICE_MODEL.part" "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx"
+  if [ "$(shasum -a 256 "$VOICE_MODEL.part" | cut -d' ' -f1)" = "$VOICE_SHA" ]; then
+    mv "$VOICE_MODEL.part" "$VOICE_MODEL"
+  else
+    rm -f "$VOICE_MODEL.part"
+    echo "    the download doesn't match its checksum, so it was not installed" >&2
+    exit 1
+  fi
+fi
+
 echo "==> VS Code bridge extension"
 EXT_DIR="$HOME/.vscode/extensions/local.claude-bot-bridge-0.1.0"
 ln -sfn "$(cd "$(dirname "$0")/.." && pwd)/vscode-bridge" "$EXT_DIR"

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen, session, shell, systemPreferences, Tray } from "electron";
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, screen, session, shell, systemPreferences, Tray } from "electron";
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,6 +13,8 @@ import { JobManager } from "./agent/jobs.js";
 import { ConversationStore } from "./agent/conversations.js";
 import { VoiceController, voiceLog } from "./voice/controller.js";
 import { Speaker } from "./voice/tts.js";
+import { MediaPauser } from "./voice/media.js";
+import { VoiceprintStore } from "./voice/voiceprintStore.js";
 import { FinanceStore } from "./finance/store.js";
 import { financeTools } from "./finance/tools.js";
 import { McpHub } from "./connectors/mcp.js";
@@ -21,6 +23,7 @@ import { Contacts } from "./connectors/contacts.js";
 import { Gmail } from "./connectors/gmail.js";
 import { GoogleAuth } from "./connectors/google.js";
 import { Outlook } from "./connectors/outlook.js";
+import { ScreenshotAccess } from "./screenshotAccess.js";
 import { ComputerUse } from "./connectors/computerUse.js";
 import { VsCodeBridge } from "./connectors/vscodeBridge.js";
 import { DevFlow } from "./connectors/devflow.js";
@@ -35,6 +38,7 @@ const ASK = (() => {
   const i = process.argv.indexOf("--ask");
   return i >= 0 ? process.argv[i + 1] : null;
 })();
+const TEACH_MS = 35_000;
 const PANEL = { width: 440, height: 660 };
 
 // A copy run with its own config folder (CLAUDE_BOT_HOME, used for testing) gets its own Electron profile,
@@ -101,7 +105,7 @@ function createWindow(): void {
   });
   win.setAlwaysOnTop(true, "screen-saver");
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  win.setContentProtection(true); // keep the panel out of screenshots taken for computer use
+  win.setContentProtection(true); // keep the panel out of screenshots and screen sharing (see ScreenshotAccess)
   placeWindow();
   if (process.env.VITE_DEV_URL) void win.loadURL(process.env.VITE_DEV_URL);
   else void win.loadFile(path.join(here, "../renderer/index.html"), RENDER_CHECK ? { query: { nomic: "1" } } : undefined);
@@ -132,6 +136,10 @@ async function main(): Promise<void> {
   // ---- core -----------------------------------------------------------------------------------
   const speaker = new Speaker(settings.voice);
   const voice = new VoiceController(settings, getSecret);
+  const voiceprint = new VoiceprintStore(settings.voiceprint);
+  await voiceprint.init();
+  voice.voiceprint = voiceprint.voice;
+  const media = new MediaPauser(voiceLog);
   const jobs = new JobManager(ui);
   const gate = new ConfirmGate(ui);
   voice.currentTag = () => gate.currentId;
@@ -141,7 +149,11 @@ async function main(): Promise<void> {
   finance.autoRecordSalary();
   setInterval(() => finance.autoRecordSalary() && ui.emit("finance:changed", null), 3_600_000);
 
-  const cu = new ComputerUse(getClient, settings);
+  const screenshots = new ScreenshotAccess((until) => {
+    if (win && !win.isDestroyed()) win.setContentProtection(until === null);
+    ui.emit("screenshots:until", until);
+  });
+  const cu = new ComputerUse(getClient, settings, (task) => screenshots.whileControlling(task));
   const googleAuth = new GoogleAuth();
   const gmail = new Gmail(googleAuth);
   const calendar = new Calendar(googleAuth);
@@ -153,6 +165,9 @@ async function main(): Promise<void> {
 
   let escRegistered = false;
   const setOrb = (s: OrbState) => {
+    if (s === "idle" && voice.paused) s = "paused";
+    if (settings.pauseMusic && s === "listening") void media.pause();
+    if (s === "idle" || s === "paused" || s === "error") void media.resume();
     orbState = s;
     lastActivity = Date.now();
     voice.busy = s === "thinking" || s === "confirm" || s === "speaking"; // a heard "stop" then stops it
@@ -220,9 +235,11 @@ async function main(): Promise<void> {
     listenForReply: (kind) => {
       // A follow-up needs no wake word, but only right after a spoken reply to a spoken command, with the panel open.
       const followUpMs = settings.vad.followUpSeconds * 1000;
-      if (stopped) return false;
+      if (stopped || voice.isTeaching) return false;
       if (voice.capturing) return true; // the user cut the reply short with ⌥Space and is already talking
       if (kind === "followup" && (!lastCommandByVoice || !settings.speakReplies || followUpMs <= 0 || !win?.isVisible())) return false;
+      if (voice.paused) return false; // ⏸: only the shortcut listens
+      byShortcut = false;
       setOrb("listening");
       // Drop the first 600 ms: the tail of its own voice is still in the room.
       voice.listenNow(kind === "followup" ? { noSpeechMs: followUpMs, ignoreMs: 600 } : { ignoreMs: 300 });
@@ -280,7 +297,8 @@ async function main(): Promise<void> {
   };
 
   let lastCommandByVoice = false;
-  const runCommand = (text: string, voiceInput?: { answers: string | null }) => {
+  let byShortcut = false; // the current listen was started with the shortcut
+  const runCommand = (text: string, voiceInput?: { answers: string | null; trusted: boolean }) => {
     lastCommandByVoice = Boolean(voiceInput);
     if (!gate.hasPending) speaker.stop(); // a new request ends the reply still being read out
     showPanel();
@@ -290,6 +308,7 @@ async function main(): Promise<void> {
   // ---- voice ----------------------------------------------------------------------------------
   const voiceInfo = await voice.init();
   voice.on("wake", () => {
+    byShortcut = false;
     speaker.stop();
     void run("afplay", ["-v", "0.6", "/System/Library/Sounds/Tink.aiff"]); // "I heard you", even with the panel hidden
     showPanel();
@@ -297,13 +316,16 @@ async function main(): Promise<void> {
   });
   voice.on("listening", (on: boolean) => on && setOrb("listening"));
   voice.on("transcribing", () => setOrb("transcribing"));
-  voice.on("no-speech", (tag: string | null) => {
+  voice.on("no-speech", (tag: string | null, someoneElse: boolean) => {
     const req = gate.current;
+    if (someoneElse && (byShortcut || req)) {
+      ui.emit("chat:item", { id: String(Date.now()), kind: "progress", text: "I didn't recognise your voice. Try again, or press the shortcut a second time to send anyway.", ts: Date.now() });
+    }
     if (!req) return void (orbState !== "thinking" && setOrb("idle"));
     setOrb("confirm"); // the card stays open for a click, ⌥Space or the wake word
     if (tag === req.id && repeats.silent++ < 1) void askAloud(req, `I'm waiting for your answer. ${APPROVAL}`);
   });
-  voice.on("command", (text: string, tag: string | null) => runCommand(text, { answers: tag }));
+  voice.on("command", (text: string, tag: string | null, trusted: boolean) => runCommand(text, { answers: tag, trusted }));
   // "Stop" (while listening, working or speaking): stop everything, like Esc, and don't listen for a follow-up.
   voice.on("stop", () => {
     stopEverything();
@@ -323,6 +345,7 @@ async function main(): Promise<void> {
   });
 
   const listenHotkey = () => {
+    if (voice.isTeaching) return;
     if (voice.recording) {
       voice.finishNow(); // ⌥Space while listening = "I'm done, send it" (Esc cancels)
       return;
@@ -330,6 +353,7 @@ async function main(): Promise<void> {
     speaker.stop();
     showPanel();
     setOrb("listening");
+    byShortcut = true;
     voice.listenNow();
   };
   for (const key of new Set([settings.hotkey, ...settings.extraHotkeys])) {
@@ -356,7 +380,10 @@ async function main(): Promise<void> {
     return {
       wakeMode: voice.wakeMode,
       wakeWord: settings.wake.requireGreeting ? `Hey ${settings.wake.word}` : settings.wake.word,
+      userName: settings.userName,
+      model: settings.model,
       sttReady: voiceInfo.sttReady,
+      voice: voiceprint.status(),
       connectors: [
         { name: "Claude", ok: Boolean(getSecret("ANTHROPIC_API_KEY")) || fs.existsSync(path.join(os.homedir(), ".config/anthropic")), detail: getSecret("ANTHROPIC_API_KEY") ? "API key set" : "using `ant auth login` profile if present" },
         { name: "Speech", ok: voiceInfo.sttReady, detail: `${voiceInfo.detail}; wake: ${voice.wakeMode}` },
@@ -377,12 +404,14 @@ async function main(): Promise<void> {
   ipcMain.handle("chat:send", (_e, text: string) => runCommand(text));
   ipcMain.handle("confirm:decide", (_e, id: string, d: ConfirmDecision) => gate.decide(id, d));
   ipcMain.handle("ui:hide", () => {
+    voice.cancelTeaching();
     hidePanel();
     if (voice.recording) {
       voice.cancelListening(); // closing the panel ends a follow-up; the wake word works again straight away
       setOrb(gate.hasPending ? "confirm" : "idle");
     }
   });
+  ipcMain.handle("ui:copy", (_e, text: unknown) => typeof text === "string" && clipboard.writeText(text));
   ipcMain.on("ui:activity", () => (lastActivity = Date.now()));
   ipcMain.handle("conversations:list", () => conversations!.list().map((m) => ({ ...m, current: m.id === conversations!.currentId })));
   ipcMain.handle("conversations:get", (_e, id: string) => {
@@ -399,14 +428,38 @@ async function main(): Promise<void> {
   // Auto-hide: once Claude is idle and nothing has happened in the panel for a while, put it away.
   setInterval(() => {
     const idle = orbState === "idle" || orbState === "error" || orbState === "paused";
-    if (idle && !gate.hasPending && Date.now() - lastActivity > settings.panel.autoHideSeconds * 1000) hidePanel();
+    if (idle && !gate.hasPending && !voice.isTeaching && !screenshots.allowed && Date.now() - lastActivity > settings.panel.autoHideSeconds * 1000) hidePanel();
   }, 1000);
   ipcMain.handle("voice:listen", () => listenHotkey());
   ipcMain.handle("voice:stop", () => stopEverything());
   ipcMain.handle("voice:finish", () => voice.finishNow());
-  ipcMain.handle("voice:pause", (_e, p: boolean) => {
+  const pauseListening = (p: boolean) => {
     voice.setPaused(p);
+    ui.emit("voice:paused", p);
     setOrb(p ? "paused" : "idle");
+  };
+  ipcMain.handle("voice:pause", (_e, p: boolean) => pauseListening(p));
+  ipcMain.handle("voiceprint:teach", async () => {
+    if (voice.capturing || orbState === "thinking" || orbState === "speaking" || gate.hasPending) throw new Error("Wait until Claude is finished, then try again.");
+    speaker.stop();
+    if (settings.pauseMusic) void media.pause();
+    try {
+      const recording = await voice.recordForTeaching(TEACH_MS);
+      if (!recording) return "Cancelled.";
+      await voiceprint.teach(recording);
+      return "Done. I'll listen to your voice only.";
+    } finally {
+      voice.voiceprint = voiceprint.voice;
+      setOrb("idle");
+      pushStatus();
+    }
+  });
+  ipcMain.handle("screenshots:allow", (_e, on: boolean) => (on ? screenshots.allow() : screenshots.hide()));
+  ipcMain.handle("voiceprint:cancel", () => voice.cancelTeaching());
+  ipcMain.handle("voiceprint:remove", () => {
+    voiceprint.remove();
+    voice.voiceprint = null;
+    pushStatus();
   });
   ipcMain.handle("chat:reset", () => orchestrator.reset());
   ipcMain.handle("jobs:cancel", (_e, id: string) => jobs.cancel(id));
@@ -442,7 +495,7 @@ async function main(): Promise<void> {
     Menu.buildFromTemplate([
       { label: "Show panel", click: () => showPanel() },
       { label: `Listen now (${settings.hotkey.replace("Alt", "⌥")})`, click: listenHotkey },
-      { label: "Pause listening", type: "checkbox", checked: voice.paused, click: (m) => (voice.setPaused(m.checked), setOrb(m.checked ? "paused" : "idle")) },
+      { label: "Pause listening", type: "checkbox", checked: voice.paused, click: (m) => pauseListening(m.checked) },
       { label: "New conversation", click: () => orchestrator.reset() },
       { type: "separator" },
       { label: "Conversations…", click: () => ui.emit("ui:show", "history") },
@@ -500,6 +553,8 @@ async function main(): Promise<void> {
       showPanel();
       await new Promise((r) => setTimeout(r, 500));
       const panel = await win!.webContents.executeJavaScript("[document.querySelector('.panel') ? 'panel ok' : 'NO PANEL', document.querySelectorAll('.conn').length + ' status rows?', document.querySelector('.empty') ? 'empty-state ok' : 'no empty state'].join(', ')");
+      await win!.webContents.executeJavaScript("document.querySelector('button[title=\"Show sidebar\"]').click()"); // the tabs are in the sidebar
+      await new Promise((r) => setTimeout(r, 300));
       await win!.webContents.executeJavaScript("document.querySelector('.tabs button[title=Expenses]').click()");
       await new Promise((r) => setTimeout(r, 800));
       const fin = await win!.webContents.executeJavaScript("[document.querySelector('.finance-month')?.textContent, document.querySelectorAll('.recharts-pie').length + ' pies', document.querySelectorAll('.entry').length + ' entries'].join(', ')");
@@ -523,6 +578,7 @@ async function main(): Promise<void> {
     conversations?.flush();
     globalShortcut.unregisterAll();
     voice.dispose();
+    media.resumeOnQuit();
     void mcp.close();
   });
 }

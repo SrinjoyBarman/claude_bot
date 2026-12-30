@@ -26,13 +26,13 @@ function Donut({ data, total, center }: { data: Slice[]; total: number; center: 
     <div className="donut">
       <ResponsiveContainer width="100%" height={170}>
         <PieChart>
-          <Pie data={data} dataKey="value" nameKey="name" innerRadius={48} outerRadius={78} paddingAngle={data.length > 1 ? 2 : 0} stroke="none" isAnimationActive={false}>
+          <Pie data={data} dataKey="value" nameKey="name" innerRadius={44} outerRadius={72} paddingAngle={data.length > 1 ? 2 : 0} stroke="none" isAnimationActive={false}>
             {data.map((d) => <Cell key={d.name} fill={d.color} />)}
           </Pie>
           <Tooltip
             formatter={(v, n) => [`${inr(Number(v))} · ${total ? Math.round((Number(v) / total) * 100) : 0}%`, String(n)]}
-            contentStyle={{ background: "#232323", border: "1px solid #3a3a3a", borderRadius: 8, color: "#efefef", fontSize: 12 }}
-            itemStyle={{ color: "#efefef" }}
+            contentStyle={{ background: "var(--solid)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--text)", fontSize: 12 }}
+            itemStyle={{ color: "var(--text)" }}
           />
         </PieChart>
       </ResponsiveContainer>

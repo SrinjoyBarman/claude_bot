@@ -88,13 +88,13 @@ export class Orchestrator {
    * Entry point for every command (voice or typed). For voice, `answers` is the approval request that was waiting
    * when the user started speaking (null if none), so a late "yes" can't approve a different action.
    */
-  async handle(text: string, voice?: { answers: string | null }): Promise<void> {
+  async handle(text: string, voice?: { answers: string | null; trusted: boolean }): Promise<void> {
     text = text.trim();
     if (!text) return;
     const pending = this.gate.currentId;
     if (pending && (!voice || voice.answers === pending)) {
       this.chat({ id: newId(), kind: "user", text, ts: Date.now() });
-      this.gate.answer(text, Boolean(voice));
+      this.gate.answer(text, Boolean(voice), voice?.trusted ?? true);
       return;
     }
     if (voice?.answers && ["approve", "reject"].includes(classifyAnswer(text))) return; // that request was already settled

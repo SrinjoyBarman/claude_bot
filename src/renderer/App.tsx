@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import type { ChatItem, ConfirmRequest, ConversationMeta, JobInfo, OrbState, PanelView, StatusInfo } from "../shared/types";
-import { Orb, orbLabel } from "./components/Orb";
+import { Fragment, useEffect, useRef, useState } from "react";
+import type { ChatItem, ConfirmRequest, ConversationMeta, JobInfo, PanelView, StatusInfo } from "../shared/types";
+import { currentSteps, dayLabel, nextListening, orbLabel, showListeningView, type Listening } from "./panelState";
+import { Header } from "./components/Header";
+import { Sidebar } from "./components/Sidebar";
+import { Home } from "./components/Home";
+import { ListeningStrip, ListeningView } from "./components/ListeningView";
+import { WorkingCard } from "./components/WorkingCard";
+import { Composer } from "./components/Composer";
 import { ChatRow } from "./components/ChatRow";
 import { History } from "./components/History";
 import { ConfirmCard } from "./components/ConfirmCard";
@@ -16,7 +22,7 @@ const thisMonth = () => {
 };
 
 export function App() {
-  const [orb, setOrb] = useState<OrbState>("idle");
+  const [listening, setListening] = useState<Listening>({ orb: "idle", fresh: false });
   const [level, setLevel] = useState(0);
   const [items, setItems] = useState<ChatItem[]>([]);
   const [confirms, setConfirms] = useState<ConfirmRequest[]>([]);
@@ -24,9 +30,9 @@ export function App() {
   const [view, setView] = useState<View>("chat");
   const [month, setMonth] = useState(thisMonth());
   const [status, setStatus] = useState<StatusInfo | null>(null);
-  const [text, setText] = useState("");
   const [micError, setMicError] = useState("");
   const [paused, setPaused] = useState(false);
+  const [screenshotsUntil, setScreenshotsUntil] = useState<number | null>(null);
   const [earlier, setEarlier] = useState(0);
   const [activity, setActivity] = useState<{ text: string; since: number } | null>(null);
   const [, tick] = useState(0);
@@ -60,7 +66,7 @@ export function App() {
   useEffect(() => {
     if (!new URLSearchParams(location.search).has("nomic")) void startMic(setMicError);
     const offs = [
-      window.bot.on("orb:state", setOrb),
+      window.bot.on("orb:state", (s) => setListening((prev) => nextListening(prev, s))),
       window.bot.on("activity", setActivity),
       window.bot.on("audio:level", setLevel),
       window.bot.on("chat:item", (it) =>
@@ -93,106 +99,75 @@ export function App() {
         setView("finance");
       }),
       window.bot.on("status:update", setStatus),
+      window.bot.on("voice:paused", setPaused),
+      window.bot.on("screenshots:until", setScreenshotsUntil),
     ];
     void window.bot.getStatus().then(setStatus);
     loadEarlier();
     return () => offs.forEach((off) => off());
   }, []);
 
-  useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [items, confirms, activity?.text]);
-
-  const submit = () => {
-    if (!text.trim()) return;
+  const send = (text: string) => {
     void window.bot.send(text);
-    setText("");
+    setView("chat");
+  };
+  const newChat = () => {
+    void window.bot.reset();
     setView("chat");
   };
 
+  const { orb } = listening;
+  const userName = status?.userName ?? "";
+  const hero = showListeningView(listening, view, confirms.length);
+  const hearing = orb === "listening" || orb === "transcribing";
+  // The card lists the steps while Claude works; afterwards they are rows in the conversation.
+  const working = activity && (orb === "thinking" || confirms.length > 0) ? activity : null;
+  const steps = working ? currentSteps(items) : [];
+  const rows = steps.length ? items.filter((it) => !steps.some((s) => s.id === it.id)) : items;
+
+  // Keep the end of the conversation in view, also when the listening strip or a job takes some of its space.
+  useEffect(() => {
+    if (view === "chat") scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [view, items, confirms, working?.text, hero, hearing, jobs.length]);
+  useEffect(() => {
+    if (view !== "chat") scroller.current?.scrollTo({ top: 0 });
+  }, [view]);
+
   return (
     <div className="panel">
-      <header className="panel-head">
-        <Orb state={orb} level={level} small onClick={() => window.bot.listen()} />
-        <div className="head-title">
-          <div className="title">Claude</div>
-          <div className="subtitle">
-            {activity && orb === "thinking" ? `${activity.text} · ${elapsed}s` : orbLabel(orb, status?.wakeWord)}
-            {!activity && status && status.wakeMode === "hotkey-only" ? " · ⌥Space to talk" : ""}
-          </div>
-        </div>
-        <nav className="tabs">
-          <button className={view === "chat" ? "active" : ""} onClick={() => setView("chat")} title="Conversation">💬</button>
-          <button className={view === "history" ? "active" : ""} onClick={() => setView("history")} title="Earlier conversations">🕘</button>
-          <button className={view === "finance" ? "active" : ""} onClick={() => setView("finance")} title="Expenses">₹</button>
-          <button className={view === "settings" ? "active" : ""} onClick={() => setView("settings")} title="Settings">⚙︎</button>
-        </nav>
-        <button className="icon-btn" title="Hide (it also hides itself when idle)" onClick={() => void window.bot.hide()}>×</button>
-      </header>
+      <Header orb={orb} label={working && orb === "thinking" ? `${working.text} · ${elapsed}s` : orbLabel(orb)} view={view} onView={setView} onNewChat={newChat} />
 
       {micError && <div className="note warn">{micError}</div>}
 
-      <div className="panel-body" ref={scroller}>
-        {view === "chat" && (
-          <>
-            {earlier > 0 && (
-              <button className="earlier-link" onClick={() => setView("history")}>
-                ‹ Earlier conversations ({earlier})
-              </button>
-            )}
-            {!items.length && !confirms.length && (
-              <div className="empty">
-                <p>Say <strong>"{status?.wakeWord ?? "Hey Claude"}, …"</strong> or press <strong>⌘⇧Space</strong> or <strong>⌥Space</strong>.</p>
-                <ul>
-                  <li>check my emails</li>
-                  <li>assign the coding tasks in this sprint to Copilot</li>
-                  <li>give the frontend tickets to Claude</li>
-                  <li>add 2000 rupees for groceries</li>
-                  <li>how am I doing this month?</li>
-                </ul>
-              </div>
-            )}
-            {items.map((it) => <ChatRow key={it.id} item={it} />)}
-            {confirms.map((c) => <ConfirmCard key={c.id} req={c} />)}
-            {activity && orb === "thinking" && (
-              <div className="working" aria-live="polite">
-                <span className="working-dots"><i /><i /><i /></span>
-                <span className="working-text">{activity.text}</span>
-                <span className="working-time">{elapsed}s</span>
-              </div>
-            )}
-          </>
-        )}
-        {view === "history" && <History onContinued={() => setView("chat")} />}
-        {view === "finance" && <FinanceDashboard month={month} onMonth={setMonth} />}
-        {view === "settings" && <Settings status={status} />}
+      <div className="panel-main">
+        {view !== "chat" && <Sidebar view={view} onView={setView} onNewChat={newChat} userName={userName} />}
+        <div className="panel-body" ref={scroller}>
+          {hero && <ListeningView orb={orb} level={level} />}
+          {view === "chat" && !hero && (
+            <>
+              {!items.length && !confirms.length && <Home userName={userName} wakeWord={status?.wakeWord ?? "Hey Claude"} earlier={earlier} onSend={send} onHistory={() => setView("history")} />}
+              {rows.map((it, i) => {
+                const day = dayLabel(it.ts);
+                return (
+                  <Fragment key={it.id}>
+                    {(i === 0 || dayLabel(rows[i - 1].ts) !== day) && <div className="day-divider">{day}</div>}
+                    <ChatRow item={it} />
+                  </Fragment>
+                );
+              })}
+              {working && <WorkingCard text={working.text} elapsed={elapsed} steps={steps} waiting={confirms.length > 0} />}
+              {confirms.map((c) => <ConfirmCard key={c.id} req={c} />)}
+            </>
+          )}
+          {view === "history" && <History onContinued={() => setView("chat")} />}
+          {view === "finance" && <FinanceDashboard month={month} onMonth={setMonth} />}
+          {view === "settings" && <Settings status={status} screenshotsUntil={screenshotsUntil} />}
+        </div>
       </div>
 
       <Jobs jobs={jobs} />
-
-      <footer className="panel-foot">
-        <input className="input" placeholder="Type a command…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
-        {orb === "listening" && (
-          <button className="btn primary" onClick={() => void window.bot.finishListening()} title="Send what you said (⌘⇧Space or ⌥Space)">
-            Send
-          </button>
-        )}
-        {orb === "thinking" || orb === "speaking" || orb === "listening" || orb === "confirm" ? (
-          <button className="btn danger" onClick={() => window.bot.stop()} title="Stop (Esc)">Stop</button>
-        ) : (
-          <button
-            className="btn"
-            title={paused ? "Resume listening" : "Pause listening"}
-            onClick={() => {
-              void window.bot.pause(!paused);
-              setPaused(!paused);
-            }}
-          >
-            {paused ? "▶︎" : "⏸"}
-          </button>
-        )}
-        <button className="btn" title="New conversation" onClick={() => window.bot.reset()}>↺</button>
-      </footer>
+      {hearing && !hero && <ListeningStrip orb={orb} level={level} />}
+      <Composer orb={orb} paused={paused} status={status} onSend={send} />
     </div>
   );
 }

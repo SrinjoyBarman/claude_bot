@@ -5,6 +5,7 @@ import { CONFIG_DIR } from "../config.js";
 import { EnergyVad } from "./vad.js";
 import { WhisperStt, heardStop, isLoneWakeWord, isStopCommand, namePrefix, stripWakeWord, wakeMatcher } from "./stt.js";
 import { concat, rms } from "./wav.js";
+import { SILENCE_LEVEL, type Voiceprint } from "./voiceprint.js";
 import { expandHome } from "../util.js";
 import type { Settings } from "../config.js";
 
@@ -14,12 +15,12 @@ interface PorcupineLike {
   release(): void;
 }
 
-type Phase = "wake" | "command" | "transcribing" | "paused";
+type Phase = "wake" | "command" | "transcribing" | "paused" | "teaching";
 
 /**
  * Turns the 16 kHz microphone stream from the overlay into commands.
  *
- * Events: "stop" (stop word while speaking), "wake", "listening" (bool), "transcribing", "command" (text, tag), "no-speech" (tag), "level" (0..1), "error" (Error)
+ * Events: "stop" (stop word while speaking), "wake", "listening" (bool), "transcribing", "command" (text, tag, trusted), "no-speech" (tag, someoneElse), "level" (0..1), "error" (Error)
  */
 export class VoiceController extends EventEmitter {
   private phase: Phase = "wake";
@@ -68,6 +69,16 @@ export class VoiceController extends EventEmitter {
    */
   suppressWake = false;
   speakingText = "";
+  /** The user's voice, once taught: everything else (songs, videos, other people) is then ignored. */
+  voiceprint: Voiceprint | null = null;
+  /** Parts of cmdChunks with the user's voice, as [first, last + 1] frame numbers. */
+  private mine: [number, number][] = [];
+  private lastMineAt = 0;
+  private framesToCheck = 0;
+  private heardOthers = false;
+  /** ⏸ is on. Kept while a shortcut request is being recorded, so listening pauses again afterwards. */
+  private muted = false;
+  private teaching: { frames: Int16Array[]; left: number; done: (r: Int16Array | null) => void } | null = null;
   private stats = { frames: 0, peak: 0, sum: 0, since: Date.now() };
 
   constructor(private settings: Settings, private getSecret: (k: string) => string | undefined) {
@@ -105,12 +116,42 @@ export class VoiceController extends EventEmitter {
   }
 
   setPaused(paused: boolean): void {
+    this.muted = paused;
+    if (this.phase === "teaching" || this.phase === "transcribing") return; // they go back to paused when done
     if (paused) this.phase = "paused";
     else if (this.phase === "paused") this.phase = "wake";
   }
 
+  /** What to do when not recording: wait for the wake word, or nothing while paused. */
+  private get resting(): Phase {
+    return this.muted ? "paused" : "wake";
+  }
+
+  /** Record the user reading aloud, to learn their voice. Null if cancelled. Kept in memory only. */
+  recordForTeaching(ms: number): Promise<Int16Array | null> {
+    if (this.capturing || this.teaching) return Promise.resolve(null);
+    this.phase = "teaching";
+    return new Promise((done) => (this.teaching = { frames: [], left: (ms / 1000) * 16_000, done }));
+  }
+
+  cancelTeaching(): void {
+    this.endTeaching(null);
+  }
+
+  get isTeaching(): boolean {
+    return this.teaching !== null;
+  }
+
+  private endTeaching(result: Int16Array | null): void {
+    const t = this.teaching;
+    if (!t) return;
+    this.teaching = null;
+    this.phase = this.resting;
+    t.done(result);
+  }
+
   get paused(): boolean {
-    return this.phase === "paused";
+    return this.muted;
   }
 
   get recording(): boolean {
@@ -124,7 +165,7 @@ export class VoiceController extends EventEmitter {
 
   /** Start capturing a command right away (hotkey, follow-up question, confirmation). */
   listenNow(opts: { noSpeechMs?: number; ignoreMs?: number; silenceMs?: number; maxMs?: number } = {}): void {
-    if (this.phase === "transcribing") return;
+    if (this.phase === "transcribing" || this.phase === "teaching") return;
     this.noSpeechMs = opts.noSpeechMs ?? this.settings.vad.noSpeechTimeoutMs;
     this.ignoreMs = opts.ignoreMs ?? 0;
     this.maxMs = opts.maxMs ?? this.settings.vad.maxRecordMs;
@@ -135,6 +176,9 @@ export class VoiceController extends EventEmitter {
     this.speakerLevels = [];
     this.heardSpeech = false;
     this.cmdStartedAt = Date.now();
+    this.mine = [];
+    this.framesToCheck = 0;
+    this.heardOthers = false;
     this.vad.reset();
     this.vad.copyBackground(this.wakeVad); // the wake listener hears the room all the time
     this.stopVad.reset();
@@ -145,7 +189,7 @@ export class VoiceController extends EventEmitter {
 
   cancelListening(): void {
     if (this.phase === "command") {
-      this.phase = "wake";
+      this.phase = this.resting;
       this.emit("listening", false);
     }
   }
@@ -166,6 +210,13 @@ export class VoiceController extends EventEmitter {
       case "paused":
       case "transcribing":
         return;
+      case "teaching": {
+        const t = this.teaching!;
+        t.frames.push(frame);
+        t.left -= frame.length;
+        if (t.left <= 0) this.endTeaching(concat(t.frames));
+        return;
+      }
       case "command":
         return this.onCommandFrame(frame);
       case "wake":
@@ -175,6 +226,8 @@ export class VoiceController extends EventEmitter {
 
   private onWakeFrame(frame: Int16Array): void {
     if (this.porcupine) {
+      this.preroll.push(frame);
+      if (this.preroll.length > CHECK_FRAMES) this.preroll.shift();
       const merged = new Int16Array(this.pcBuf.length + frame.length);
       merged.set(this.pcBuf);
       merged.set(frame, this.pcBuf.length);
@@ -183,6 +236,10 @@ export class VoiceController extends EventEmitter {
       while (merged.length - off >= n) {
         if (this.porcupine.process(merged.subarray(off, off + n)) >= 0) {
           this.pcBuf = new Int16Array(0);
+          if (this.voiceprint && !this.voiceprint.contains(concat(this.preroll), "short")) {
+            voiceLog("wake word in another voice: ignored");
+            return;
+          }
           this.emit("wake");
           this.listenNow();
           return;
@@ -236,7 +293,7 @@ export class VoiceController extends EventEmitter {
           .transcribe(audio, { model: this.settings.whisper.wakeModel })
           .then((text) => {
             const stop = heardStop(text, speaking, this.nameRe, this.loneWords);
-            voiceLog(`while speaking (${Math.round(segMs)}ms): "${text}" → ${stop ? "STOP" : "ignored"}`);
+            voiceLog(`while speaking (${Math.round(segMs)}ms): ${stop ? `"${text}" → STOP` : `${hidden(text)} → ignored`}`);
             if (stop && this.suppressWake) this.emit("stop");
           })
           .catch((e) => this.emit("error", e))
@@ -286,7 +343,11 @@ export class VoiceController extends EventEmitter {
       }
       const rest = stripWakeWord(text, this.wakeRe);
       const heardAs = rest === null && segMs < LONE_WAKE_MAX_MS ? isLoneWakeWord(text, lone, this.greetings) : null;
-      voiceLog(`${tag}: "${text}" → ${rest !== null ? "WAKE" : heardAs ? `WAKE (heard as "${heardAs}")` : "no wake word"}`);
+      voiceLog(`${tag}: ${rest !== null ? `"${text}" → WAKE` : heardAs ? `"${text}" → WAKE (heard as "${heardAs}")` : `${hidden(text)} → no wake word`}`);
+      if ((rest !== null || heardAs) && this.voiceprint && !this.voiceprint.contains(audio, "short")) {
+        voiceLog(`${tag}: another voice, ignored`);
+        return null;
+      }
       if (rest !== null) return rest;
       if (heardAs) return "";
     }
@@ -300,7 +361,7 @@ export class VoiceController extends EventEmitter {
   finishNow(): void {
     if (this.phase !== "command") return;
     voiceLog(`command ended after ${((Date.now() - this.cmdStartedAt) / 1000).toFixed(1)}s (sent by the user)`);
-    void this.finishCommand();
+    void this.finishCommand(true);
   }
 
   private onCommandFrame(frame: Int16Array, replay = false): void {
@@ -326,21 +387,56 @@ export class VoiceController extends EventEmitter {
       }
     }
     const ev = this.vad.push(frame);
-    if (ev === "speech_start") this.heardSpeech = true;
+    if (this.voiceprint) this.checkVoice(this.voiceprint, frame);
+    else if (ev === "speech_start") this.heardSpeech = true;
     if (replay) return; // buffered audio: only note whether speech started; live frames decide when it ends
     this.spotStop(frame);
     if ((this.phase as Phase) !== "command") return;
     const elapsed = Date.now() - this.cmdStartedAt;
     if (!this.heardSpeech && elapsed > this.noSpeechMs) {
-      this.phase = "wake";
+      this.phase = this.resting;
       this.emit("listening", false);
-      this.emit("no-speech", this.tag);
+      if (this.heardOthers) voiceLog("command: only other voices or music heard, ignored");
+      this.emit("no-speech", this.tag, this.heardOthers);
       return;
     }
-    if ((this.heardSpeech && ev === "speech_end") || elapsed > this.maxMs) {
-      voiceLog(`command ended after ${(elapsed / 1000).toFixed(1)}s (${ev === "speech_end" ? "pause" : "time limit"}; background ${this.vad.level.toFixed(3)}, your level ≈ ${(this.vad.speakerFloor / SPEAKER_PAUSE_RATIO).toFixed(3)}, threshold ${this.vad.threshold.toFixed(3)})`);
+    // With a saved voice, only that voice counts: a song that plays on doesn't keep the recording going.
+    const paused = this.voiceprint ? Date.now() - this.lastMineAt > this.vad.silenceMs : ev === "speech_end";
+    if ((this.heardSpeech && paused) || elapsed > this.maxMs) {
+      voiceLog(`command ended after ${(elapsed / 1000).toFixed(1)}s (${paused ? "pause" : "time limit"}; background ${this.vad.level.toFixed(3)}, your level ≈ ${(this.vad.speakerFloor / SPEAKER_PAUSE_RATIO).toFixed(3)}, threshold ${this.vad.threshold.toFixed(3)})`);
       void this.finishCommand();
     }
+  }
+
+  /** Twice a second, check whether the last 1.5 s has the user's voice in it. */
+  private checkVoice(voice: Voiceprint, frame: Int16Array): void {
+    if (rms(frame) > SILENCE_LEVEL) this.lastSoundAt = Date.now();
+    if (++this.framesToCheck < CHECK_EVERY_FRAMES) return;
+    this.framesToCheck = 0;
+    const end = this.cmdChunks.length;
+    const from = Math.max(0, end - CHECK_FRAMES);
+    const recent = this.cmdChunks.slice(from);
+    if (recent.filter((f) => rms(f) > SILENCE_LEVEL).length < MIN_SOUND_FRAMES) return;
+    if (!voice.isUser(concat(recent), this.heardSpeech ? "keep" : "start")) {
+      this.heardOthers = true;
+      return;
+    }
+    this.heardSpeech = true;
+    this.lastMineAt = Math.max(this.lastMineAt, this.lastSoundAt); // the silence after a phrase is already part of the pause
+    const last = this.mine.at(-1);
+    if (last && from - last[1] <= JOIN_FRAMES) last[1] = end;
+    else this.mine.push([from, end]);
+  }
+  private lastSoundAt = 0;
+
+  /** The recording without the parts that have no sign of the user's voice. */
+  private onlyMine(): Int16Array[] {
+    let done = 0;
+    return this.mine.flatMap(([from, to]) => {
+      const part = this.cmdChunks.slice(Math.max(done, from - PAD_FRAMES), to + PAD_FRAMES);
+      done = to + PAD_FRAMES;
+      return part;
+    });
   }
 
   /**
@@ -365,9 +461,9 @@ export class VoiceController extends EventEmitter {
       .transcribe(concat(seg), { model: this.settings.whisper.wakeModel })
       .then((text) => {
         const stop = isStopCommand(text, this.nameRe, this.loneWords);
-        voiceLog(`listening, phrase (${Math.round(ms)}ms): "${text}" → ${stop ? "STOP" : "carry on"}`);
+        voiceLog(`listening, phrase (${Math.round(ms)}ms): ${stop ? `"${text}" → STOP` : `${hidden(text)} → carry on`}`);
         if (!stop || this.phase !== "command" || this.cmdStartedAt !== startedAt) return;
-        this.phase = "wake";
+        this.phase = this.resting;
         this.emit("listening", false);
         this.emit("stop");
       })
@@ -375,13 +471,17 @@ export class VoiceController extends EventEmitter {
       .finally(() => (this.stopChecking = false));
   }
 
-  private async finishCommand(): Promise<void> {
+  /** `sentByUser`: the shortcut was pressed again, so everything is sent, whoever is speaking. */
+  private async finishCommand(sentByUser = false): Promise<void> {
+    // An answer in someone else's voice (or in a song) must never approve anything.
+    const trusted = !this.voiceprint || this.mine.length > 0;
+    const audio = concat(this.voiceprint && !sentByUser ? this.onlyMine() : this.cmdChunks);
     this.phase = "transcribing";
     const tag = this.tag;
     this.emit("listening", false);
     this.emit("transcribing");
     try {
-      const text = await this.stt.transcribe(concat(this.cmdChunks), { prompt: `${this.settings.wake.word}, Claude, Jira, Azure DevOps, Copilot, Outlook, Gmail, Google Calendar, Google Meet, VS Code, rupees.` });
+      const text = await this.stt.transcribe(audio, { prompt: `${this.settings.wake.word}, Claude, Jira, Azure DevOps, Copilot, Outlook, Gmail, Google Calendar, Google Meet, VS Code, rupees.` });
       if (isStopCommand(text, this.nameRe, this.loneWords)) {
         voiceLog(`command: "${text}" → STOP`);
         this.emit("stop");
@@ -391,13 +491,13 @@ export class VoiceController extends EventEmitter {
       const command = stripWakeWord(text, this.wakeRe) ?? stripWakeWord(text, this.nameRe) ?? text;
       voiceLog(`command: "${text}"`);
       if (!command) voiceLog("command was empty");
-      this.phase = "wake"; // before the event, so its handler can start listening again
-      if (command) this.emit("command", command, tag);
-      else this.emit("no-speech", tag);
+      this.phase = this.resting; // before the event, so its handler can start listening again
+      if (command) this.emit("command", command, tag, trusted);
+      else this.emit("no-speech", tag, false);
     } catch (e) {
       this.emit("error", e as Error);
     } finally {
-      if (this.phase === "transcribing") this.phase = "wake";
+      if (this.phase === "transcribing") this.phase = this.resting;
     }
   }
 
@@ -405,6 +505,17 @@ export class VoiceController extends EventEmitter {
     this.porcupine?.release();
   }
 }
+
+/** For the log: speech that wasn't meant for the assistant is counted, never written down. */
+const hidden = (text: string) => (process.env.CLAUDE_BOT_VAD_DEBUG ? `"${text}"` : `${text.split(/\s+/).filter(Boolean).length} words`);
+
+/** Voice checks: 1.5 s of audio, every 0.5 s (frames are 32 ms). */
+const CHECK_FRAMES = 47;
+const CHECK_EVERY_FRAMES = 16;
+const MIN_SOUND_FRAMES = 9;
+/** Kept around the user's speech, and the longest gap between two stretches of it that is kept too. */
+const PAD_FRAMES = 12;
+const JOIN_FRAMES = 32;
 
 const WAKE_WINDOW_MS = 4000;
 /** Shorter windows while speaking, so "stop" is caught quickly over the assistant's own voice. */
@@ -424,7 +535,7 @@ const SPEAKER_PAUSE_RATIO = 0.25; // ~12 dB below the user's usual level
 const NOISY_ROOM_LEVEL = 0.015;
 
 const LOG = path.join(CONFIG_DIR, "logs", "voice.log");
-/** Append to ~/.claude_bot/logs/voice.log (what the mic delivered, what whisper heard). Kept under 1 MB. */
+/** Append to ~/.claude_bot/logs/voice.log (what the mic delivered, and what was said to the assistant). Kept under 1 MB. */
 export function voiceLog(line: string): void {
   try {
     fs.mkdirSync(path.dirname(LOG), { recursive: true });

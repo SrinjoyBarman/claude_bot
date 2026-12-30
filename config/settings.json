@@ -21,6 +21,8 @@
     "wakeModel": "~/.claude_bot/models/ggml-base.en.bin"
   },
   "vad": { "silenceMs": 3000, "maxRecordMs": 60000, "noSpeechTimeoutMs": 8000, "followUpSeconds": 8 },
+  "voiceprint": { "enabled": true, "model": "~/.claude_bot/models/wespeaker_en_voxceleb_CAM++.onnx", "strictness": "normal" },
+  "pauseMusic": true,
   "hotkey": "Alt+Space",
   "extraHotkeys": ["Command+Shift+Space"],
   "outlook": { "mode": "auto" },

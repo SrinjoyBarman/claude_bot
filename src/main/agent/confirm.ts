@@ -60,13 +60,15 @@ export class ConfirmGate {
     this.pending.get(id)?.resolve(d);
   }
 
-  /** Apply a typed or spoken answer to the current request. An unclear spoken answer leaves it waiting. */
-  answer(text: string, byVoice: boolean): void {
+  /** Apply a typed or spoken answer to the current request. An unclear spoken answer, or a "yes"
+   *  that wasn't recognised as the user's voice (`trusted` false), leaves it waiting. */
+  answer(text: string, byVoice: boolean, trusted = true): void {
     const current = this.first;
     if (!current) return;
     const t = text.trim();
     const a = classifyAnswer(t);
-    if (a === "approve") current.resolve({ decision: "approve" });
+    if (a === "approve" && !trusted) this.hooks?.onUnclear(current.req);
+    else if (a === "approve") current.resolve({ decision: "approve" });
     else if (a === "reject") current.resolve({ decision: "reject" });
     else if (a === "unclear" && byVoice) this.hooks?.onUnclear(current.req);
     else current.resolve({ decision: "reject", feedback: t }); // e.g. "change the subject to …"
