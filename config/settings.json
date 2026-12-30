@@ -1,0 +1,38 @@
+{
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "userName": "",
+  "voice": "Karen",
+  "speakReplies": true,
+  "narrateProgress": true,
+  "wake": {
+    "mode": "auto",
+    "word": "Claude",
+    "requireGreeting": true,
+    "greetings": ["hey", "hi", "hello"],
+    "aliases": ["claud", "clawed", "klaud", "clode", "cloud", "bot"],
+    "loneAliases": ["lord", "god", "clod", "cloud", "clause", "fjord"],
+    "porcupineKeywordPath": "~/.claude_bot/claude_mac.ppn",
+    "sensitivity": 0.6
+  },
+  "whisper": {
+    "binary": "whisper-cli",
+    "model": "~/.claude_bot/models/ggml-small.en.bin",
+    "wakeModel": "~/.claude_bot/models/ggml-base.en.bin"
+  },
+  "vad": { "silenceMs": 3000, "maxRecordMs": 60000, "noSpeechTimeoutMs": 8000, "followUpSeconds": 8 },
+  "hotkey": "Alt+Space",
+  "outlook": { "mode": "auto" },
+  "claudeCode": { "maxConcurrent": 2, "maxBudgetUsd": 5, "maxTurns": 80 },
+  "computerUse": { "maxSteps": 40, "screenshotWidth": 1280, "display": "auto", "autoApprove": ["outlook-read"] },
+  "finance": {
+    "currency": "INR",
+    "categories": {
+      "expense": ["Food", "Groceries", "Rent", "Travel", "Bills", "Shopping", "Health", "Entertainment", "Education", "Other"],
+      "income": ["Salary", "Bonus", "Interest", "Other Income"],
+      "investment": ["Mutual Funds", "Stocks", "Fixed Deposit", "PPF", "NPS", "Gold", "Crypto", "Other Investment"]
+    }
+  },
+  "idleResetMinutes": 30,
+  "panel": { "autoHideSeconds": 20 }
+}

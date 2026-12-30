@@ -1,0 +1,22 @@
+{
+  "servers": {
+    "jira": {
+      "command": "uvx",
+      "args": ["mcp-atlassian"],
+      "env": {
+        "JIRA_URL": "secret:JIRA_URL",
+        "JIRA_USERNAME": "secret:JIRA_USERNAME",
+        "JIRA_API_TOKEN": "secret:JIRA_API_TOKEN"
+      },
+      "enabled": true,
+      "readOnlyPatterns": ["^jira_(get|search|download)"]
+    },
+    "azure_devops": {
+      "command": "npx",
+      "args": ["-y", "@azure-devops/mcp", "secret:AZURE_DEVOPS_ORG"],
+      "env": {},
+      "enabled": true,
+      "readOnlyPatterns": ["(^|_)(get|list|search|read)_"]
+    }
+  }
+}

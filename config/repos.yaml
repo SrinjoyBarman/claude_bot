@@ -1,0 +1,11 @@
+# Map your repositories so Claude knows where each ticket's code lives.
+# The assistant also adds entries here when you tell it a ticket's repo by voice.
+repos:
+  # web-app:
+  #   path: ~/code/web-app
+  #   defaultBranch: main
+  #   platform: github          # github | azure  (where PRs are raised)
+  #   projects: [WEB, FE]        # Jira project keys / ADO projects for this repo
+  #   frontend: true
+  #   testCommand: npm test
+  #   lintCommand: npm run lint
