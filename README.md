@@ -37,7 +37,11 @@ npm start            # build and run (menu-bar icon; the panel appears when you 
 - "Claude, set up a meeting with Rahul tomorrow at 4" → finds Rahul's address in your contacts and past email (or asks), then shows the invite for approval. Google emails the invite, with a Meet link unless you say it's in person.
   - "move it to 5" / "add Priya" / "cancel it" → guests are notified. For recurring meetings, say "this one" or "the whole series".
   - "accept the design review invite"
-- "Claude, assign the coding tasks in this sprint to Copilot" → finds your tickets, asks about any it can't place, opens each repo in VS Code and gives Copilot Chat (agent mode) a prompt built from the ticket.
+- "Claude, assign the coding tasks in this sprint to Copilot" → finds your tickets, asks about any it can't place, opens each repo in VS Code and gives Copilot Chat a prompt built from the ticket.
+  - Copilot runs in a new Local chat with **Allow all** permissions, so it never stops to ask. Your other chats and VS Code settings keep their own permissions. Allow all is not a sandbox: Copilot can run any command you can.
+  - It works in your repo folder on a new branch, `copilot/<ticket>`, one ticket at a time per repo. It won't start if you have uncommitted work, and you shouldn't edit there until it's done.
+  - Claude picks the model by task: light, standard or complex. Change the choices with `copilot.models` in `~/.claude_bot/settings.json`.
+  - When Copilot finishes, Claude runs the repo's `testCommand` and `lintCommand` (`repos.yaml`), checks the changes, and sends problems back up to twice. The result is committed on the branch, never pushed, and Claude tells you it's ready or needs your attention. If Copilot does get stuck on a question, answer it in VS Code and say "Claude, check the Copilot job again".
 - "Claude, give the frontend tickets to Claude" → Claude Code runs headless on a new branch `claude/<ticket>` in a separate worktree (`~/.claude_bot/worktrees`). It edits files, runs your test/lint commands and **stops for review**. You get a "ready for review" notice.
   - "Claude, open it" shows the diff in VS Code.
   - "Claude, raise the PR" commits, pushes and opens the PR.
