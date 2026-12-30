@@ -33,6 +33,8 @@ export interface Settings {
   /** More shortcuts that do the same as `hotkey`. */
   extraHotkeys: string[];
   outlook: { mode: "auto" | "applescript" | "computer-use" };
+  /** Copilot model ids per kind of task, in order of preference (the first one your plan offers is used). */
+  copilot: { models: Record<"light" | "standard" | "complex", string[]> };
   claudeCode: { maxConcurrent: number; maxBudgetUsd: number; maxTurns: number };
   computerUse: {
     maxSteps: number;

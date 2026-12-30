@@ -24,6 +24,13 @@
   "hotkey": "Alt+Space",
   "extraHotkeys": ["Command+Shift+Space"],
   "outlook": { "mode": "auto" },
+  "copilot": {
+    "models": {
+      "light": ["claude-haiku-5.5", "claude-haiku-4.5"],
+      "standard": ["claude-sonnet-5.6", "claude-sonnet-5.5"],
+      "complex": ["claude-opus-5.5", "claude-sonnet-5.6"]
+    }
+  },
   "claudeCode": { "maxConcurrent": 2, "maxBudgetUsd": 5, "maxTurns": 80 },
   "computerUse": { "maxSteps": 40, "screenshotWidth": 1280, "display": "auto", "autoApprove": ["outlook-read"] },
   "finance": {
