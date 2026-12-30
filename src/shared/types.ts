@@ -57,6 +57,9 @@ export interface SecretField { key: string; label: string; set: boolean; help?: 
 export interface StatusInfo {
   wakeMode: "porcupine" | "whisper" | "hotkey-only";
   wakeWord: string;
+  /** For the greeting; may be empty. */
+  userName: string;
+  model: string;
   sttReady: boolean;
   voice: { available: boolean; taught: boolean; detail: string };
   connectors: { name: string; ok: boolean; detail: string }[];
@@ -92,6 +95,8 @@ export interface MainEvents {
   "ui:show": PanelView;
   "audio:level": number;
   "voice:paused": boolean;
+  /** The panel shows in screenshots until this time (null: hidden from them). */
+  "screenshots:until": number | null;
   "status:update": StatusInfo;
   "finance:changed": null;
   "finance:open": { month: string };
