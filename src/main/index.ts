@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen, session, shell, systemPreferences, Tray } from "electron";
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, screen, session, shell, systemPreferences, Tray } from "electron";
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import os from "node:os";
@@ -380,6 +380,8 @@ async function main(): Promise<void> {
     return {
       wakeMode: voice.wakeMode,
       wakeWord: settings.wake.requireGreeting ? `Hey ${settings.wake.word}` : settings.wake.word,
+      userName: settings.userName,
+      model: settings.model,
       sttReady: voiceInfo.sttReady,
       voice: voiceprint.status(),
       connectors: [
@@ -409,6 +411,7 @@ async function main(): Promise<void> {
       setOrb(gate.hasPending ? "confirm" : "idle");
     }
   });
+  ipcMain.handle("ui:copy", (_e, text: unknown) => typeof text === "string" && clipboard.writeText(text));
   ipcMain.on("ui:activity", () => (lastActivity = Date.now()));
   ipcMain.handle("conversations:list", () => conversations!.list().map((m) => ({ ...m, current: m.id === conversations!.currentId })));
   ipcMain.handle("conversations:get", (_e, id: string) => {
@@ -550,6 +553,8 @@ async function main(): Promise<void> {
       showPanel();
       await new Promise((r) => setTimeout(r, 500));
       const panel = await win!.webContents.executeJavaScript("[document.querySelector('.panel') ? 'panel ok' : 'NO PANEL', document.querySelectorAll('.conn').length + ' status rows?', document.querySelector('.empty') ? 'empty-state ok' : 'no empty state'].join(', ')");
+      await win!.webContents.executeJavaScript("document.querySelector('button[title=\"Show sidebar\"]').click()"); // the tabs are in the sidebar
+      await new Promise((r) => setTimeout(r, 300));
       await win!.webContents.executeJavaScript("document.querySelector('.tabs button[title=Expenses]').click()");
       await new Promise((r) => setTimeout(r, 800));
       const fin = await win!.webContents.executeJavaScript("[document.querySelector('.finance-month')?.textContent, document.querySelectorAll('.recharts-pie').length + ' pies', document.querySelectorAll('.entry').length + ' entries'].join(', ')");

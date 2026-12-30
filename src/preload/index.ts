@@ -12,6 +12,7 @@ const api = {
   send: (text: string) => ipcRenderer.invoke("chat:send", text),
   decide: (id: string, d: ConfirmDecision) => ipcRenderer.invoke("confirm:decide", id, d),
   hide: () => ipcRenderer.invoke("ui:hide"),
+  copyText: (text: string) => ipcRenderer.invoke("ui:copy", text),
   activity: () => ipcRenderer.send("ui:activity"),
   listConversations: () => ipcRenderer.invoke("conversations:list"),
   getConversation: (id: string) => ipcRenderer.invoke("conversations:get", id),
