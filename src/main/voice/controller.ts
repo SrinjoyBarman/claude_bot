@@ -236,7 +236,7 @@ export class VoiceController extends EventEmitter {
           .transcribe(audio, { model: this.settings.whisper.wakeModel })
           .then((text) => {
             const stop = heardStop(text, speaking, this.nameRe, this.loneWords);
-            voiceLog(`while speaking (${Math.round(segMs)}ms): "${text}" → ${stop ? "STOP" : "ignored"}`);
+            voiceLog(`while speaking (${Math.round(segMs)}ms): ${stop ? `"${text}" → STOP` : `${hidden(text)} → ignored`}`);
             if (stop && this.suppressWake) this.emit("stop");
           })
           .catch((e) => this.emit("error", e))
@@ -286,7 +286,7 @@ export class VoiceController extends EventEmitter {
       }
       const rest = stripWakeWord(text, this.wakeRe);
       const heardAs = rest === null && segMs < LONE_WAKE_MAX_MS ? isLoneWakeWord(text, lone, this.greetings) : null;
-      voiceLog(`${tag}: "${text}" → ${rest !== null ? "WAKE" : heardAs ? `WAKE (heard as "${heardAs}")` : "no wake word"}`);
+      voiceLog(`${tag}: ${rest !== null ? `"${text}" → WAKE` : heardAs ? `"${text}" → WAKE (heard as "${heardAs}")` : `${hidden(text)} → no wake word`}`);
       if (rest !== null) return rest;
       if (heardAs) return "";
     }
@@ -365,7 +365,7 @@ export class VoiceController extends EventEmitter {
       .transcribe(concat(seg), { model: this.settings.whisper.wakeModel })
       .then((text) => {
         const stop = isStopCommand(text, this.nameRe, this.loneWords);
-        voiceLog(`listening, phrase (${Math.round(ms)}ms): "${text}" → ${stop ? "STOP" : "carry on"}`);
+        voiceLog(`listening, phrase (${Math.round(ms)}ms): ${stop ? `"${text}" → STOP` : `${hidden(text)} → carry on`}`);
         if (!stop || this.phase !== "command" || this.cmdStartedAt !== startedAt) return;
         this.phase = "wake";
         this.emit("listening", false);
@@ -406,6 +406,9 @@ export class VoiceController extends EventEmitter {
   }
 }
 
+/** For the log: speech that wasn't meant for the assistant is counted, never written down. */
+const hidden = (text: string) => (process.env.CLAUDE_BOT_VAD_DEBUG ? `"${text}"` : `${text.split(/\s+/).filter(Boolean).length} words`);
+
 const WAKE_WINDOW_MS = 4000;
 /** Shorter windows while speaking, so "stop" is caught quickly over the assistant's own voice. */
 const STOP_WINDOW_MS = 1500;
@@ -424,7 +427,7 @@ const SPEAKER_PAUSE_RATIO = 0.25; // ~12 dB below the user's usual level
 const NOISY_ROOM_LEVEL = 0.015;
 
 const LOG = path.join(CONFIG_DIR, "logs", "voice.log");
-/** Append to ~/.claude_bot/logs/voice.log (what the mic delivered, what whisper heard). Kept under 1 MB. */
+/** Append to ~/.claude_bot/logs/voice.log (what the mic delivered, and what was said to the assistant). Kept under 1 MB. */
 export function voiceLog(line: string): void {
   try {
     fs.mkdirSync(path.dirname(LOG), { recursive: true });
