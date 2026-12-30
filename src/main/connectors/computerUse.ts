@@ -39,7 +39,8 @@ export class ComputerUse {
   /** The display this task works on (screenshots and clicks); set at the start of each task. */
   private target: Electron.Display | null = null;
 
-  constructor(private client: () => Anthropic, private settings: Settings) {}
+  /** `hidePanel` keeps the assistant's own panel out of the screenshots while a task runs. */
+  constructor(private client: () => Anthropic, private settings: Settings, private hidePanel: <T>(task: () => Promise<T>) => Promise<T> = (task) => task()) {}
 
   async check(): Promise<{ ok: boolean; detail: string }> {
     if (!(await which("cliclick"))) return { ok: false, detail: "cliclick missing — run npm run setup" };
@@ -63,11 +64,15 @@ export class ComputerUse {
       if (opts.approvalKey) this.sessionApprovals.add(opts.approvalKey);
     }
 
+    return this.hidePanel(() => this.control(goal, ctx, opts.app));
+  }
+
+  private async control(goal: string, ctx: ToolContext, app?: string): Promise<string> {
     this.target = pickDisplay(this.settings.computerUse.display ?? "auto");
     let prelude = "";
-    if (opts.app) {
-      const note = await this.prepareApp(opts.app, this.target);
-      prelude = `${opts.app} is open and in front on the display you see${note ? ` (${note})` : ""}. Use it there; do not use cmd+space or switch apps.\n`;
+    if (app) {
+      const note = await this.prepareApp(app, this.target);
+      prelude = `${app} is open and in front on the display you see${note ? ` (${note})` : ""}. Use it there; do not use cmd+space or switch apps.\n`;
     }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "claude-cu-"));
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: `${prelude}Goal: ${goal}` }];

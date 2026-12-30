@@ -27,6 +27,7 @@ export function App() {
   const [text, setText] = useState("");
   const [micError, setMicError] = useState("");
   const [paused, setPaused] = useState(false);
+  const [screenshotsUntil, setScreenshotsUntil] = useState<number | null>(null);
   const [earlier, setEarlier] = useState(0);
   const [activity, setActivity] = useState<{ text: string; since: number } | null>(null);
   const [, tick] = useState(0);
@@ -94,6 +95,7 @@ export function App() {
       }),
       window.bot.on("status:update", setStatus),
       window.bot.on("voice:paused", setPaused),
+      window.bot.on("screenshots:until", setScreenshotsUntil),
     ];
     void window.bot.getStatus().then(setStatus);
     loadEarlier();
@@ -166,7 +168,7 @@ export function App() {
         )}
         {view === "history" && <History onContinued={() => setView("chat")} />}
         {view === "finance" && <FinanceDashboard month={month} onMonth={setMonth} />}
-        {view === "settings" && <Settings status={status} />}
+        {view === "settings" && <Settings status={status} screenshotsUntil={screenshotsUntil} />}
       </div>
 
       <Jobs jobs={jobs} />

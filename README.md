@@ -80,7 +80,7 @@ config/                    templates copied to ~/.claude_bot on first run
 
 - Secrets are encrypted with Electron `safeStorage`, whose key is held in the macOS Keychain.
 - Email, ticket and on-screen text is treated as data, never as instructions.
-- The panel is hidden from screenshots, so screen control never sees it.
+- The panel is hidden from screenshots and screen sharing. To capture it, choose ⚙︎ Settings → **Allow screenshots**, then press ⌘⇧4, Space, and click the panel. It hides again after 5 minutes, or as soon as Claude controls the screen.
 
 ## Checks
 

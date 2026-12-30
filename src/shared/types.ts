@@ -92,6 +92,8 @@ export interface MainEvents {
   "ui:show": PanelView;
   "audio:level": number;
   "voice:paused": boolean;
+  /** The panel shows in screenshots until this time (null: hidden from them). */
+  "screenshots:until": number | null;
   "status:update": StatusInfo;
   "finance:changed": null;
   "finance:open": { month: string };

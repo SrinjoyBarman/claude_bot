@@ -23,6 +23,7 @@ import { Contacts } from "./connectors/contacts.js";
 import { Gmail } from "./connectors/gmail.js";
 import { GoogleAuth } from "./connectors/google.js";
 import { Outlook } from "./connectors/outlook.js";
+import { ScreenshotAccess } from "./screenshotAccess.js";
 import { ComputerUse } from "./connectors/computerUse.js";
 import { VsCodeBridge } from "./connectors/vscodeBridge.js";
 import { DevFlow } from "./connectors/devflow.js";
@@ -104,7 +105,7 @@ function createWindow(): void {
   });
   win.setAlwaysOnTop(true, "screen-saver");
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  win.setContentProtection(true); // keep the panel out of screenshots taken for computer use
+  win.setContentProtection(true); // keep the panel out of screenshots and screen sharing (see ScreenshotAccess)
   placeWindow();
   if (process.env.VITE_DEV_URL) void win.loadURL(process.env.VITE_DEV_URL);
   else void win.loadFile(path.join(here, "../renderer/index.html"), RENDER_CHECK ? { query: { nomic: "1" } } : undefined);
@@ -148,7 +149,11 @@ async function main(): Promise<void> {
   finance.autoRecordSalary();
   setInterval(() => finance.autoRecordSalary() && ui.emit("finance:changed", null), 3_600_000);
 
-  const cu = new ComputerUse(getClient, settings);
+  const screenshots = new ScreenshotAccess((until) => {
+    if (win && !win.isDestroyed()) win.setContentProtection(until === null);
+    ui.emit("screenshots:until", until);
+  });
+  const cu = new ComputerUse(getClient, settings, (task) => screenshots.whileControlling(task));
   const googleAuth = new GoogleAuth();
   const gmail = new Gmail(googleAuth);
   const calendar = new Calendar(googleAuth);
@@ -420,7 +425,7 @@ async function main(): Promise<void> {
   // Auto-hide: once Claude is idle and nothing has happened in the panel for a while, put it away.
   setInterval(() => {
     const idle = orbState === "idle" || orbState === "error" || orbState === "paused";
-    if (idle && !gate.hasPending && !voice.isTeaching && Date.now() - lastActivity > settings.panel.autoHideSeconds * 1000) hidePanel();
+    if (idle && !gate.hasPending && !voice.isTeaching && !screenshots.allowed && Date.now() - lastActivity > settings.panel.autoHideSeconds * 1000) hidePanel();
   }, 1000);
   ipcMain.handle("voice:listen", () => listenHotkey());
   ipcMain.handle("voice:stop", () => stopEverything());
@@ -446,6 +451,7 @@ async function main(): Promise<void> {
       pushStatus();
     }
   });
+  ipcMain.handle("screenshots:allow", (_e, on: boolean) => (on ? screenshots.allow() : screenshots.hide()));
   ipcMain.handle("voiceprint:cancel", () => voice.cancelTeaching());
   ipcMain.handle("voiceprint:remove", () => {
     voiceprint.remove();

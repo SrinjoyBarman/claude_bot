@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import type { SecretField, StatusInfo } from "../../shared/types";
 
+/** An error from the main process, without Electron's prefix. */
+const plainError = (e: Error) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+
 const TEACH_SECONDS = 35;
 const SENTENCES = [
   "Hey Claude, what's on my calendar today?",
@@ -30,7 +33,7 @@ function YourVoice({ status }: { status: StatusInfo | null }) {
     try {
       setMsg(await window.bot.teachVoice());
     } catch (e) {
-      setMsg((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""));
+      setMsg(plainError(e as Error));
     }
     setRecording(false);
   };
@@ -63,7 +66,28 @@ function YourVoice({ status }: { status: StatusInfo | null }) {
   );
 }
 
-export function Settings({ status }: { status: StatusInfo | null }) {
+function Screenshots({ until }: { until: number | null }) {
+  const [msg, setMsg] = useState("");
+  const set = (on: boolean) => {
+    setMsg("");
+    void window.bot.allowScreenshots(on).catch((e: Error) => setMsg(plainError(e)));
+  };
+  const time = until && new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return (
+    <>
+      <h4>Screenshots</h4>
+      <div className="muted small">
+        {time
+          ? `This panel shows in screenshots and screen sharing until ${time}. Press ⌘⇧4, then Space, and click the panel.`
+          : "This panel is hidden from screenshots and screen sharing. You can show it for 5 minutes."}
+      </div>
+      <button className="btn" onClick={() => set(!until)}>{until ? "Hide from screenshots" : "Allow screenshots"}</button>
+      {msg && <div className="note">{msg}</div>}
+    </>
+  );
+}
+
+export function Settings({ status, screenshotsUntil }: { status: StatusInfo | null; screenshotsUntil: number | null }) {
   const [fields, setFields] = useState<SecretField[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState("");
@@ -88,6 +112,8 @@ export function Settings({ status }: { status: StatusInfo | null }) {
       <button className="btn" onClick={() => window.bot.connectGoogle().then(setMsg, (e: Error) => setMsg(e.message))}>Connect Google…</button>
 
       <YourVoice status={status} />
+
+      <Screenshots until={screenshotsUntil} />
 
       <h4>Keys & accounts</h4>
       <div className="muted small">Stored encrypted with the macOS Keychain. Values are never shown again.</div>

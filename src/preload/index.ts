@@ -23,6 +23,7 @@ const api = {
   pause: (p: boolean) => ipcRenderer.invoke("voice:pause", p),
   teachVoice: (): Promise<string> => ipcRenderer.invoke("voiceprint:teach"),
   cancelTeaching: () => ipcRenderer.invoke("voiceprint:cancel"),
+  allowScreenshots: (on: boolean) => ipcRenderer.invoke("screenshots:allow", on),
   removeVoice: () => ipcRenderer.invoke("voiceprint:remove"),
   reset: () => ipcRenderer.invoke("chat:reset"),
   cancelJob: (id: string) => ipcRenderer.invoke("jobs:cancel", id),
