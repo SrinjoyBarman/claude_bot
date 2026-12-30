@@ -2,17 +2,29 @@
 
 Say **"Claude, …"** or press **⌘⇧Space** or **⌥Space** (change them with `extraHotkeys` and `hotkey` in `~/.claude_bot/settings.json`). A panel opens in the top-right corner of the screen, listens to your command, and does the work in Gmail, Google Calendar, Outlook, Jira, Azure DevOps, GitHub and VS Code. It also runs a voice expense tracker.
 
-The wake word is **Claude**. To change it, set `wake.word` in `~/.claude_bot/settings.json` and restart. If the voice log (`~/.claude_bot/logs/voice.log`) shows Whisper mishearing it, add that spelling to `wake.aliases`.
+The wake word is **Claude**. To change it, set `wake.word` in `~/.claude_bot/settings.json` and restart. If Whisper mishears it, start the app with `CLAUDE_BOT_VAD_DEBUG=1`, check what it heard in `~/.claude_bot/logs/voice.log`, and add that spelling to `wake.aliases`. In that mode the log holds everything said nearby; normally it holds only what was said to the assistant.
 
 The panel stays hidden until you prompt Claude: the wake word, ⌥Space, the menu-bar icon, or an approval Claude needs from you. When Claude is done and there's been no mouse movement, click, scroll or typing in the panel for 20 seconds, it hides again (`panel.autoHideSeconds` in `~/.claude_bot/settings.json`). Every conversation is saved to `~/.claude_bot/data/conversations`. The 🕘 tab, or "‹ Earlier conversations" at the top of the chat, opens an earlier one so you can read or continue it. After 30 minutes without a prompt (`idleResetMinutes`), the next prompt starts a new conversation.
 
 Reading runs straight away. Anything that **writes** (sending email, handing a ticket to Copilot or Claude, raising a PR) first shows an approval card. Claude says what it is about to do, asks "Approve or reject?" and listens, with no wake word needed. Say "yes", "go forward" or "approve"; "no" or "reject"; or what to change ("make it 5 instead"). An unclear answer never approves. You can also click. If you don't answer, the card stays open: click, or say "Claude, yes". Press **Esc**, or say "Claude, stop", to cancel at any time. Replies are read aloud in full; Esc or "stop" ends that too, and ⌥Space lets you talk over it.
 
+## Your voice only
+
+Until you teach it your voice, the assistant listens to anything loud enough, including songs. Open ⚙︎ Settings → **Your voice** → **Teach my voice** and read the sentences for 35 seconds, with no music on. It then ignores songs, videos and other people, and stops recording when *you* stop talking.
+
+- All of this runs on your Mac. The voiceprint is encrypted with a key in the macOS Keychain, and the recording isn't kept.
+- A song louder than you can still garble words or hide "Hey Claude". The shortcut works better over music.
+- If it doesn't recognise you, press the shortcut a second time to send what it heard anyway. A spoken "yes" it doesn't recognise as yours never approves anything.
+- It is a filter, not a lock: a recording of your voice would pass.
+- Set `voiceprint.strictness` to `relaxed` if it misses you, or `strict` if other people get through.
+
+Spotify and Music pause while it listens and carry on when it's done (`pauseMusic`). macOS asks for permission the first time. Browser videos and calls aren't touched. The ⏸ button stops it listening for "Hey Claude"; the shortcut still works, and ⏸ stays on afterwards.
+
 ## Setup
 
 ```bash
 npm install
-npm run setup        # brew: whisper-cpp, cliclick, gh · downloads Whisper models · links the VS Code bridge
+npm run setup        # brew: whisper-cpp, cliclick, gh · downloads the Whisper and voice models · links the VS Code bridge
 ant auth login       # or paste an Anthropic API key in the panel's ⚙︎ Settings
 npm start            # build and run (menu-bar icon; the panel appears when you prompt Claude)
 ```
@@ -55,7 +67,7 @@ npm start            # build and run (menu-bar icon; the panel appears when you 
 ```
 src/main/
   index.ts                 Electron: overlay window, tray, hotkeys, IPC, wiring
-  voice/                   wake word (Porcupine, or Whisper keyword spotting), VAD, whisper.cpp STT, `say` TTS
+  voice/                   wake word (Porcupine, or Whisper keyword spotting), VAD, voice matching, whisper.cpp STT, `say` TTS
   agent/orchestrator.ts    Claude loop: claude-opus-5-5, streamed, adaptive thinking, refusal fallback,
                            manual tool loop with an approval gate for writes
   agent/{tools,confirm,jobs,prompts}.ts
