@@ -8,3 +8,6 @@ dist/
 .env.*
 *.pem
 *.key
+.github/modernize/
+.claude/settings.local.json
+.mcp.json
