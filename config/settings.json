@@ -21,6 +21,7 @@
     "wakeModel": "~/.claude_bot/models/ggml-base.en.bin"
   },
   "vad": { "silenceMs": 3000, "maxRecordMs": 60000, "noSpeechTimeoutMs": 8000, "followUpSeconds": 8 },
+  "pauseMusic": true,
   "hotkey": "Alt+Space",
   "extraHotkeys": ["Command+Shift+Space"],
   "outlook": { "mode": "auto" },

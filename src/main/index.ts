@@ -13,6 +13,7 @@ import { JobManager } from "./agent/jobs.js";
 import { ConversationStore } from "./agent/conversations.js";
 import { VoiceController, voiceLog } from "./voice/controller.js";
 import { Speaker } from "./voice/tts.js";
+import { MediaPauser } from "./voice/media.js";
 import { FinanceStore } from "./finance/store.js";
 import { financeTools } from "./finance/tools.js";
 import { McpHub } from "./connectors/mcp.js";
@@ -132,6 +133,7 @@ async function main(): Promise<void> {
   // ---- core -----------------------------------------------------------------------------------
   const speaker = new Speaker(settings.voice);
   const voice = new VoiceController(settings, getSecret);
+  const media = new MediaPauser(voiceLog);
   const jobs = new JobManager(ui);
   const gate = new ConfirmGate(ui);
   voice.currentTag = () => gate.currentId;
@@ -154,6 +156,8 @@ async function main(): Promise<void> {
   let escRegistered = false;
   const setOrb = (s: OrbState) => {
     if (s === "idle" && voice.paused) s = "paused";
+    if (settings.pauseMusic && s === "listening") void media.pause();
+    if (s === "idle" || s === "paused" || s === "error") void media.resume();
     orbState = s;
     lastActivity = Date.now();
     voice.busy = s === "thinking" || s === "confirm" || s === "speaking"; // a heard "stop" then stops it
@@ -527,6 +531,7 @@ async function main(): Promise<void> {
     conversations?.flush();
     globalShortcut.unregisterAll();
     voice.dispose();
+    media.resumeOnQuit();
     void mcp.close();
   });
 }

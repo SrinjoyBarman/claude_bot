@@ -29,6 +29,8 @@ export interface Settings {
   };
   whisper: { binary: string; model: string; wakeModel: string };
   vad: { silenceMs: number; maxRecordMs: number; noSpeechTimeoutMs: number; /** After a spoken reply, listen this long for a follow-up without the wake word (0 = off). */ followUpSeconds: number };
+  /** Pause Spotify and Music while listening. */
+  pauseMusic: boolean;
   hotkey: string;
   /** More shortcuts that do the same as `hotkey`. */
   extraHotkeys: string[];
