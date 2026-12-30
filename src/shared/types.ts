@@ -58,6 +58,7 @@ export interface StatusInfo {
   wakeMode: "porcupine" | "whisper" | "hotkey-only";
   wakeWord: string;
   sttReady: boolean;
+  voice: { available: boolean; taught: boolean; detail: string };
   connectors: { name: string; ok: boolean; detail: string }[];
 }
 

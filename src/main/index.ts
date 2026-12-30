@@ -14,6 +14,7 @@ import { ConversationStore } from "./agent/conversations.js";
 import { VoiceController, voiceLog } from "./voice/controller.js";
 import { Speaker } from "./voice/tts.js";
 import { MediaPauser } from "./voice/media.js";
+import { VoiceprintStore } from "./voice/voiceprintStore.js";
 import { FinanceStore } from "./finance/store.js";
 import { financeTools } from "./finance/tools.js";
 import { McpHub } from "./connectors/mcp.js";
@@ -36,6 +37,7 @@ const ASK = (() => {
   const i = process.argv.indexOf("--ask");
   return i >= 0 ? process.argv[i + 1] : null;
 })();
+const TEACH_MS = 35_000;
 const PANEL = { width: 440, height: 660 };
 
 // A copy run with its own config folder (CLAUDE_BOT_HOME, used for testing) gets its own Electron profile,
@@ -133,6 +135,9 @@ async function main(): Promise<void> {
   // ---- core -----------------------------------------------------------------------------------
   const speaker = new Speaker(settings.voice);
   const voice = new VoiceController(settings, getSecret);
+  const voiceprint = new VoiceprintStore(settings.voiceprint);
+  await voiceprint.init();
+  voice.voiceprint = voiceprint.voice;
   const media = new MediaPauser(voiceLog);
   const jobs = new JobManager(ui);
   const gate = new ConfirmGate(ui);
@@ -225,10 +230,11 @@ async function main(): Promise<void> {
     listenForReply: (kind) => {
       // A follow-up needs no wake word, but only right after a spoken reply to a spoken command, with the panel open.
       const followUpMs = settings.vad.followUpSeconds * 1000;
-      if (stopped) return false;
+      if (stopped || voice.isTeaching) return false;
       if (voice.capturing) return true; // the user cut the reply short with ⌥Space and is already talking
       if (kind === "followup" && (!lastCommandByVoice || !settings.speakReplies || followUpMs <= 0 || !win?.isVisible())) return false;
       if (voice.paused) return false; // ⏸: only the shortcut listens
+      byShortcut = false;
       setOrb("listening");
       // Drop the first 600 ms: the tail of its own voice is still in the room.
       voice.listenNow(kind === "followup" ? { noSpeechMs: followUpMs, ignoreMs: 600 } : { ignoreMs: 300 });
@@ -286,7 +292,8 @@ async function main(): Promise<void> {
   };
 
   let lastCommandByVoice = false;
-  const runCommand = (text: string, voiceInput?: { answers: string | null }) => {
+  let byShortcut = false; // the current listen was started with the shortcut
+  const runCommand = (text: string, voiceInput?: { answers: string | null; trusted: boolean }) => {
     lastCommandByVoice = Boolean(voiceInput);
     if (!gate.hasPending) speaker.stop(); // a new request ends the reply still being read out
     showPanel();
@@ -296,6 +303,7 @@ async function main(): Promise<void> {
   // ---- voice ----------------------------------------------------------------------------------
   const voiceInfo = await voice.init();
   voice.on("wake", () => {
+    byShortcut = false;
     speaker.stop();
     void run("afplay", ["-v", "0.6", "/System/Library/Sounds/Tink.aiff"]); // "I heard you", even with the panel hidden
     showPanel();
@@ -303,13 +311,16 @@ async function main(): Promise<void> {
   });
   voice.on("listening", (on: boolean) => on && setOrb("listening"));
   voice.on("transcribing", () => setOrb("transcribing"));
-  voice.on("no-speech", (tag: string | null) => {
+  voice.on("no-speech", (tag: string | null, someoneElse: boolean) => {
     const req = gate.current;
+    if (someoneElse && (byShortcut || req)) {
+      ui.emit("chat:item", { id: String(Date.now()), kind: "progress", text: "I didn't recognise your voice. Try again, or press the shortcut a second time to send anyway.", ts: Date.now() });
+    }
     if (!req) return void (orbState !== "thinking" && setOrb("idle"));
     setOrb("confirm"); // the card stays open for a click, ⌥Space or the wake word
     if (tag === req.id && repeats.silent++ < 1) void askAloud(req, `I'm waiting for your answer. ${APPROVAL}`);
   });
-  voice.on("command", (text: string, tag: string | null) => runCommand(text, { answers: tag }));
+  voice.on("command", (text: string, tag: string | null, trusted: boolean) => runCommand(text, { answers: tag, trusted }));
   // "Stop" (while listening, working or speaking): stop everything, like Esc, and don't listen for a follow-up.
   voice.on("stop", () => {
     stopEverything();
@@ -329,6 +340,7 @@ async function main(): Promise<void> {
   });
 
   const listenHotkey = () => {
+    if (voice.isTeaching) return;
     if (voice.recording) {
       voice.finishNow(); // ⌥Space while listening = "I'm done, send it" (Esc cancels)
       return;
@@ -336,6 +348,7 @@ async function main(): Promise<void> {
     speaker.stop();
     showPanel();
     setOrb("listening");
+    byShortcut = true;
     voice.listenNow();
   };
   for (const key of new Set([settings.hotkey, ...settings.extraHotkeys])) {
@@ -363,6 +376,7 @@ async function main(): Promise<void> {
       wakeMode: voice.wakeMode,
       wakeWord: settings.wake.requireGreeting ? `Hey ${settings.wake.word}` : settings.wake.word,
       sttReady: voiceInfo.sttReady,
+      voice: voiceprint.status(),
       connectors: [
         { name: "Claude", ok: Boolean(getSecret("ANTHROPIC_API_KEY")) || fs.existsSync(path.join(os.homedir(), ".config/anthropic")), detail: getSecret("ANTHROPIC_API_KEY") ? "API key set" : "using `ant auth login` profile if present" },
         { name: "Speech", ok: voiceInfo.sttReady, detail: `${voiceInfo.detail}; wake: ${voice.wakeMode}` },
@@ -383,6 +397,7 @@ async function main(): Promise<void> {
   ipcMain.handle("chat:send", (_e, text: string) => runCommand(text));
   ipcMain.handle("confirm:decide", (_e, id: string, d: ConfirmDecision) => gate.decide(id, d));
   ipcMain.handle("ui:hide", () => {
+    voice.cancelTeaching();
     hidePanel();
     if (voice.recording) {
       voice.cancelListening(); // closing the panel ends a follow-up; the wake word works again straight away
@@ -405,7 +420,7 @@ async function main(): Promise<void> {
   // Auto-hide: once Claude is idle and nothing has happened in the panel for a while, put it away.
   setInterval(() => {
     const idle = orbState === "idle" || orbState === "error" || orbState === "paused";
-    if (idle && !gate.hasPending && Date.now() - lastActivity > settings.panel.autoHideSeconds * 1000) hidePanel();
+    if (idle && !gate.hasPending && !voice.isTeaching && Date.now() - lastActivity > settings.panel.autoHideSeconds * 1000) hidePanel();
   }, 1000);
   ipcMain.handle("voice:listen", () => listenHotkey());
   ipcMain.handle("voice:stop", () => stopEverything());
@@ -416,6 +431,27 @@ async function main(): Promise<void> {
     setOrb(p ? "paused" : "idle");
   };
   ipcMain.handle("voice:pause", (_e, p: boolean) => pauseListening(p));
+  ipcMain.handle("voiceprint:teach", async () => {
+    if (voice.capturing || orbState === "thinking" || orbState === "speaking" || gate.hasPending) throw new Error("Wait until Claude is finished, then try again.");
+    speaker.stop();
+    if (settings.pauseMusic) void media.pause();
+    try {
+      const recording = await voice.recordForTeaching(TEACH_MS);
+      if (!recording) return "Cancelled.";
+      await voiceprint.teach(recording);
+      return "Done. I'll listen to your voice only.";
+    } finally {
+      voice.voiceprint = voiceprint.voice;
+      setOrb("idle");
+      pushStatus();
+    }
+  });
+  ipcMain.handle("voiceprint:cancel", () => voice.cancelTeaching());
+  ipcMain.handle("voiceprint:remove", () => {
+    voiceprint.remove();
+    voice.voiceprint = null;
+    pushStatus();
+  });
   ipcMain.handle("chat:reset", () => orchestrator.reset());
   ipcMain.handle("jobs:cancel", (_e, id: string) => jobs.cancel(id));
   ipcMain.handle("finance:summary", (_e, month: string) => finance.summary(month));

@@ -29,6 +29,8 @@ export interface Settings {
   };
   whisper: { binary: string; model: string; wakeModel: string };
   vad: { silenceMs: number; maxRecordMs: number; noSpeechTimeoutMs: number; /** After a spoken reply, listen this long for a follow-up without the wake word (0 = off). */ followUpSeconds: number };
+  /** Listen to the user's voice only, once it has been taught in Settings. */
+  voiceprint: { enabled: boolean; model: string; strictness: "relaxed" | "normal" | "strict" };
   /** Pause Spotify and Music while listening. */
   pauseMusic: boolean;
   hotkey: string;

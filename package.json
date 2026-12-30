@@ -26,7 +26,8 @@
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
-    "@picovoice/porcupine-node": "^4.0.2"
+    "@picovoice/porcupine-node": "^4.0.2",
+    "sherpa-onnx-node": "2.0.4"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
