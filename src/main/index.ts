@@ -332,7 +332,16 @@ async function main(): Promise<void> {
     setOrb("listening");
     voice.listenNow();
   };
-  if (!globalShortcut.register(settings.hotkey, listenHotkey)) console.warn(`Could not register hotkey ${settings.hotkey}`);
+  for (const key of new Set([settings.hotkey, ...settings.extraHotkeys])) {
+    let ok = false;
+    try {
+      ok = globalShortcut.register(key, listenHotkey);
+    } catch {
+      /* not a valid shortcut name */
+    }
+    voiceLog(`hotkey ${key}: ${ok ? "ready" : "NOT available (in use by another app, or misspelt)"}`);
+    if (!ok) console.warn(`Could not register hotkey ${key}`);
+  }
 
   // ---- MCP connectors (async; tools appear when ready) ----------------------------------------
   const mcp = new McpHub();

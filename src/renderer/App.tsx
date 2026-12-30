@@ -142,7 +142,7 @@ export function App() {
             )}
             {!items.length && !confirms.length && (
               <div className="empty">
-                <p>Say <strong>"{status?.wakeWord ?? "Hey Claude"}, …"</strong> or press <strong>⌥Space</strong>.</p>
+                <p>Say <strong>"{status?.wakeWord ?? "Hey Claude"}, …"</strong> or press <strong>⌘⇧Space</strong> or <strong>⌥Space</strong>.</p>
                 <ul>
                   <li>check my emails</li>
                   <li>assign the coding tasks in this sprint to Copilot</li>
@@ -173,7 +173,7 @@ export function App() {
       <footer className="panel-foot">
         <input className="input" placeholder="Type a command…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
         {orb === "listening" && (
-          <button className="btn primary" onClick={() => void window.bot.finishListening()} title="Send what you said (⌥Space)">
+          <button className="btn primary" onClick={() => void window.bot.finishListening()} title="Send what you said (⌘⇧Space or ⌥Space)">
             Send
           </button>
         )}

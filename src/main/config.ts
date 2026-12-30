@@ -30,6 +30,8 @@ export interface Settings {
   whisper: { binary: string; model: string; wakeModel: string };
   vad: { silenceMs: number; maxRecordMs: number; noSpeechTimeoutMs: number; /** After a spoken reply, listen this long for a follow-up without the wake word (0 = off). */ followUpSeconds: number };
   hotkey: string;
+  /** More shortcuts that do the same as `hotkey`. */
+  extraHotkeys: string[];
   outlook: { mode: "auto" | "applescript" | "computer-use" };
   claudeCode: { maxConcurrent: number; maxBudgetUsd: number; maxTurns: number };
   computerUse: {

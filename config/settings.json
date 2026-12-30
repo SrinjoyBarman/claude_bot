@@ -22,6 +22,7 @@
   },
   "vad": { "silenceMs": 3000, "maxRecordMs": 60000, "noSpeechTimeoutMs": 8000, "followUpSeconds": 8 },
   "hotkey": "Alt+Space",
+  "extraHotkeys": ["Command+Shift+Space"],
   "outlook": { "mode": "auto" },
   "claudeCode": { "maxConcurrent": 2, "maxBudgetUsd": 5, "maxTurns": 80 },
   "computerUse": { "maxSteps": 40, "screenshotWidth": 1280, "display": "auto", "autoApprove": ["outlook-read"] },

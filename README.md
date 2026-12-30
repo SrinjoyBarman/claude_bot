@@ -1,6 +1,6 @@
 # Claude voice assistant (macOS)
 
-Say **"Claude, …"** or press **⌥Space**. A panel opens in the top-right corner of the screen, listens to your command, and does the work in Gmail, Google Calendar, Outlook, Jira, Azure DevOps, GitHub and VS Code. It also runs a voice expense tracker.
+Say **"Claude, …"** or press **⌘⇧Space** or **⌥Space** (change them with `extraHotkeys` and `hotkey` in `~/.claude_bot/settings.json`). A panel opens in the top-right corner of the screen, listens to your command, and does the work in Gmail, Google Calendar, Outlook, Jira, Azure DevOps, GitHub and VS Code. It also runs a voice expense tracker.
 
 The wake word is **Claude**. To change it, set `wake.word` in `~/.claude_bot/settings.json` and restart. If the voice log (`~/.claude_bot/logs/voice.log`) shows Whisper mishearing it, add that spelling to `wake.aliases`.
 
