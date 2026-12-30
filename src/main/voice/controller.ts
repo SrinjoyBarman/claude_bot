@@ -68,6 +68,8 @@ export class VoiceController extends EventEmitter {
    */
   suppressWake = false;
   speakingText = "";
+  /** ⏸ is on. Kept while a shortcut request is being recorded, so listening pauses again afterwards. */
+  private muted = false;
   private stats = { frames: 0, peak: 0, sum: 0, since: Date.now() };
 
   constructor(private settings: Settings, private getSecret: (k: string) => string | undefined) {
@@ -105,12 +107,19 @@ export class VoiceController extends EventEmitter {
   }
 
   setPaused(paused: boolean): void {
+    this.muted = paused;
+    if (this.phase === "transcribing") return; // it goes back to paused when done
     if (paused) this.phase = "paused";
     else if (this.phase === "paused") this.phase = "wake";
   }
 
+  /** What to do when not recording: wait for the wake word, or nothing while paused. */
+  private get resting(): Phase {
+    return this.muted ? "paused" : "wake";
+  }
+
   get paused(): boolean {
-    return this.phase === "paused";
+    return this.muted;
   }
 
   get recording(): boolean {
@@ -145,7 +154,7 @@ export class VoiceController extends EventEmitter {
 
   cancelListening(): void {
     if (this.phase === "command") {
-      this.phase = "wake";
+      this.phase = this.resting;
       this.emit("listening", false);
     }
   }
@@ -332,7 +341,7 @@ export class VoiceController extends EventEmitter {
     if ((this.phase as Phase) !== "command") return;
     const elapsed = Date.now() - this.cmdStartedAt;
     if (!this.heardSpeech && elapsed > this.noSpeechMs) {
-      this.phase = "wake";
+      this.phase = this.resting;
       this.emit("listening", false);
       this.emit("no-speech", this.tag);
       return;
@@ -367,7 +376,7 @@ export class VoiceController extends EventEmitter {
         const stop = isStopCommand(text, this.nameRe, this.loneWords);
         voiceLog(`listening, phrase (${Math.round(ms)}ms): ${stop ? `"${text}" → STOP` : `${hidden(text)} → carry on`}`);
         if (!stop || this.phase !== "command" || this.cmdStartedAt !== startedAt) return;
-        this.phase = "wake";
+        this.phase = this.resting;
         this.emit("listening", false);
         this.emit("stop");
       })
@@ -391,13 +400,13 @@ export class VoiceController extends EventEmitter {
       const command = stripWakeWord(text, this.wakeRe) ?? stripWakeWord(text, this.nameRe) ?? text;
       voiceLog(`command: "${text}"`);
       if (!command) voiceLog("command was empty");
-      this.phase = "wake"; // before the event, so its handler can start listening again
+      this.phase = this.resting; // before the event, so its handler can start listening again
       if (command) this.emit("command", command, tag);
       else this.emit("no-speech", tag);
     } catch (e) {
       this.emit("error", e as Error);
     } finally {
-      if (this.phase === "transcribing") this.phase = "wake";
+      if (this.phase === "transcribing") this.phase = this.resting;
     }
   }
 

@@ -90,6 +90,7 @@ export interface MainEvents {
   "jobs:update": JobInfo[];
   "ui:show": PanelView;
   "audio:level": number;
+  "voice:paused": boolean;
   "status:update": StatusInfo;
   "finance:changed": null;
   "finance:open": { month: string };

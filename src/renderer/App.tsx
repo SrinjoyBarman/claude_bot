@@ -93,6 +93,7 @@ export function App() {
         setView("finance");
       }),
       window.bot.on("status:update", setStatus),
+      window.bot.on("voice:paused", setPaused),
     ];
     void window.bot.getStatus().then(setStatus);
     loadEarlier();
@@ -183,10 +184,7 @@ export function App() {
           <button
             className="btn"
             title={paused ? "Resume listening" : "Pause listening"}
-            onClick={() => {
-              void window.bot.pause(!paused);
-              setPaused(!paused);
-            }}
+            onClick={() => void window.bot.pause(!paused)}
           >
             {paused ? "▶︎" : "⏸"}
           </button>

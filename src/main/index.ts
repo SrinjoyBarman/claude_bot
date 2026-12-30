@@ -153,6 +153,7 @@ async function main(): Promise<void> {
 
   let escRegistered = false;
   const setOrb = (s: OrbState) => {
+    if (s === "idle" && voice.paused) s = "paused";
     orbState = s;
     lastActivity = Date.now();
     voice.busy = s === "thinking" || s === "confirm" || s === "speaking"; // a heard "stop" then stops it
@@ -223,6 +224,7 @@ async function main(): Promise<void> {
       if (stopped) return false;
       if (voice.capturing) return true; // the user cut the reply short with ⌥Space and is already talking
       if (kind === "followup" && (!lastCommandByVoice || !settings.speakReplies || followUpMs <= 0 || !win?.isVisible())) return false;
+      if (voice.paused) return false; // ⏸: only the shortcut listens
       setOrb("listening");
       // Drop the first 600 ms: the tail of its own voice is still in the room.
       voice.listenNow(kind === "followup" ? { noSpeechMs: followUpMs, ignoreMs: 600 } : { ignoreMs: 300 });
@@ -404,10 +406,12 @@ async function main(): Promise<void> {
   ipcMain.handle("voice:listen", () => listenHotkey());
   ipcMain.handle("voice:stop", () => stopEverything());
   ipcMain.handle("voice:finish", () => voice.finishNow());
-  ipcMain.handle("voice:pause", (_e, p: boolean) => {
+  const pauseListening = (p: boolean) => {
     voice.setPaused(p);
+    ui.emit("voice:paused", p);
     setOrb(p ? "paused" : "idle");
-  });
+  };
+  ipcMain.handle("voice:pause", (_e, p: boolean) => pauseListening(p));
   ipcMain.handle("chat:reset", () => orchestrator.reset());
   ipcMain.handle("jobs:cancel", (_e, id: string) => jobs.cancel(id));
   ipcMain.handle("finance:summary", (_e, month: string) => finance.summary(month));
@@ -442,7 +446,7 @@ async function main(): Promise<void> {
     Menu.buildFromTemplate([
       { label: "Show panel", click: () => showPanel() },
       { label: `Listen now (${settings.hotkey.replace("Alt", "⌥")})`, click: listenHotkey },
-      { label: "Pause listening", type: "checkbox", checked: voice.paused, click: (m) => (voice.setPaused(m.checked), setOrb(m.checked ? "paused" : "idle")) },
+      { label: "Pause listening", type: "checkbox", checked: voice.paused, click: (m) => pauseListening(m.checked) },
       { label: "New conversation", click: () => orchestrator.reset() },
       { type: "separator" },
       { label: "Conversations…", click: () => ui.emit("ui:show", "history") },
