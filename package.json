@@ -1,0 +1,45 @@
+{
+  "name": "claude-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Voice-driven desktop assistant powered by Claude",
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "build:main": "esbuild src/main/index.ts --bundle --platform=node --target=node22 --format=esm --packages=external --sourcemap --outfile=out/main/index.js",
+    "build:preload": "esbuild src/preload/index.ts --bundle --platform=node --target=node22 --format=cjs --external:electron --outfile=out/preload/index.cjs",
+    "build:renderer": "vite build",
+    "build": "npm run build:main && npm run build:preload && npm run build:renderer",
+    "start": "npm run build && electron .",
+    "dev": "node scripts/dev.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "setup": "bash scripts/setup.sh",
+    "smoke:connectors": "npm run build:main && electron . --smoke"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.348",
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "googleapis": "^191.0.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "optionalDependencies": {
+    "@picovoice/porcupine-node": "^4.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
