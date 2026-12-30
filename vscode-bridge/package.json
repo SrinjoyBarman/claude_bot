@@ -1,0 +1,11 @@
+{
+  "name": "claude-bot-bridge",
+  "displayName": "Claude Bot Bridge",
+  "description": "Lets the Claude voice assistant open repos and send prompts to Copilot Chat.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "engines": { "vscode": "^1.95.0" },
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {}
+}
