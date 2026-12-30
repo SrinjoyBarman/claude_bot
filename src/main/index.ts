@@ -271,7 +271,7 @@ async function main(): Promise<void> {
   };
 
   jobs.onFinished = (job) => {
-    if (job.kind !== "claude_code") return;
+    if (job.kind !== "claude_code" && job.kind !== "copilot") return;
     const msg = job.status === "ready_for_review" ? `${job.title.split(":")[0]} is ready for review.` : job.status === "needs_attention" ? `${job.title.split(":")[0]} needs your attention.` : "";
     if (!msg) return;
     orchestrator.note(`Background job ${job.id} (${job.title}) finished with status ${job.status}: ${job.detail}`);
